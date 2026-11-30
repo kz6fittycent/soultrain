@@ -23,8 +23,8 @@ FAR = 14.0  # how far away the train starts (it is 1/FAR of full size)
 
 # The train in world units: u runs from the nose (0) to the tail (1), v runs
 # down. Everything sits between these:
-TOP_V, BOTTOM_V = 0.01, 0.52
-LEFT_U, RIGHT_U = -0.01, 1.13
+TOP_V, BOTTOM_V = -0.03, 0.545
+LEFT_U, RIGHT_U = -0.01, 1.01
 
 # ---------------------------------------------------------------- colors
 
@@ -210,26 +210,29 @@ def bezier(p0, p1, p2, p3, n):
 
 # ---------------------------------------------------------------- the train
 
-# Streamers flowing back from the front: (color, start, pull, curl center,
-# curl radius, entry angle, turn direction).
+# A steam locomotive facing left, with its tender behind it. Smoke pours out
+# of the stack as neon streamers: (color, start, pull, curl center, curl
+# radius, entry angle, turn direction).
+STACK_TOP = (0.16, 0.10)
 SWIRLS = [
-    ("magenta", (0.16, 0.29), (0.14, 0.13), (0.30, 0.105), 0.065, math.pi / 2, -1),
-    ("yellow", (0.22, 0.29), (0.30, 0.17), (0.52, 0.090), 0.075, math.pi / 2, -1),
-    ("pink", (0.28, 0.29), (0.46, 0.23), (0.74, 0.115), 0.070, math.pi / 2, -1),
-    ("orange", (0.34, 0.29), (0.62, 0.27), (0.93, 0.180), 0.060, -math.pi / 2, 1),
+    ("magenta", (0.145, 0.10), (0.15, -0.02), (0.31, 0.030), 0.045, math.pi / 2, -1),
+    ("yellow", (0.155, 0.10), (0.24, 0.00), (0.51, 0.020), 0.052, math.pi / 2, -1),
+    ("pink", (0.165, 0.10), (0.34, 0.05), (0.71, 0.035), 0.050, math.pi / 2, -1),
+    ("orange", (0.175, 0.10), (0.45, 0.10), (0.90, 0.060), 0.045, -math.pi / 2, 1),
 ]
 
-CLOUDS = [(0.31, 0.470, 0.040), (0.38, 0.478, 0.046), (0.46, 0.466, 0.050),
-          (0.54, 0.478, 0.046), (0.61, 0.462, 0.052), (0.69, 0.476, 0.046),
-          (0.77, 0.465, 0.050), (0.85, 0.472, 0.046), (0.93, 0.462, 0.050),
-          (1.01, 0.472, 0.042), (1.08, 0.468, 0.034)]
+DRIVERS = [0.25, 0.375, 0.50]  # big drive wheels
+DRIVER_R = 0.058
+AXLE_V = 0.468
+SMALL_WHEELS = [(0.11, 0.032), (0.665, 0.036), (0.85, 0.036), (0.95, 0.036)]
+RAIL_V = 0.532
 
-WHEELS = [0.27, 0.38, 0.49, 0.60, 0.71]
+CLOUDS = [(0.15, 0.505, 0.022), (0.19, 0.515, 0.018)]
 
 
 def swirl_points(spec, t):
     _, p0, p1, center, rad, a0, turn = spec
-    sway = 0.012 * math.sin(2.2 * t + center[0] * 9)
+    sway = 0.010 * math.sin(2.2 * t + center[0] * 9)
     cx, cy = center[0], center[1] + sway
     tx, ty = turn * -math.sin(a0), turn * math.cos(a0)  # tangent entering the curl
     entry = (cx + rad * math.cos(a0), cy + rad * math.sin(a0))
@@ -244,107 +247,165 @@ def swirl_points(spec, t):
     return pts
 
 
-def draw_train(cv, view, t, frame):
+def rect(u0, v0, u1, v1):
+    return lambda u, v: u0 <= u <= u1 and v0 <= v <= v1
+
+
+def solid(fill_ch, color, edge_color=None):
+    return lambda u, v, e: ((e, edge_color or color) if e else (fill_ch, color))
+
+
+def draw_wheel(cv, view, wu, wv, wr, phase, spokes):
+    def inside(u, v):
+        return (u - wu) ** 2 + (v - wv) ** 2 <= wr * wr
+
+    def tex(u, v, e):
+        if e:
+            return e, "wheel"
+        du, dv = u - wu, v - wv
+        dist = math.hypot(du, dv)
+        if dist < wr * 0.22:
+            return "o", "steel"
+        if dist > wr * 0.78:
+            return "O" if wr * view.s > 6 else " ", "wheel"
+        ang = math.atan2(dv, du) - phase
+        step = 2 * math.pi / spokes
+        off = (ang + step / 2) % step - step / 2
+        if abs(off) * dist < 0.6 / view.s:
+            a = ang + phase - off
+            return line_char(math.cos(a) * view.s, math.sin(a) * view.s * ASPECT, 0.5), "steel"
+        return " ", "wheel"
+
+    fill(cv, view, (wu - wr, wv - wr, wu + wr, wv + wr), inside, tex)
+
+
+def draw_train(cv, view, t, frame, rolled):
+    """rolled: how far the train has gone, in world units (turns the wheels)."""
     s = view.s
+    phase = -rolled / DRIVER_R  # rolling left turns the wheels anticlockwise
 
-    # ribbon: a broad dark red flag streaming back from the front
-    def rib_edges(u):
-        k = (u - 0.16) / 0.68
-        wave = 0.010 * math.sin(11 * u - 5 * t)
-        top = 0.29 - 0.17 * math.sin(math.pi * min(1, k) * 0.8) + wave
-        return top, top + 0.075 * (1 - 0.55 * k) + wave * 0.5
+    # track under the train
+    r, _ = view.cell(0, RAIL_V)
+    _, c0 = view.cell(-0.12, 0)
+    _, c1 = view.cell(1.12, 0)
+    for c in range(max(0, int(c0)), min(cv.cols, int(c1) + 1)):
+        cv.put(int(r), c, "=", "steel")
+        if s > 40 and (c - int(view.ox)) % 4 == 0:
+            cv.put(int(r) + 1, c, "'", "bodydark")
 
+    # smoke: a red ribbon and neon streamers pouring from the stack
     def rib_in(u, v):
-        if not 0.16 <= u <= 0.84:
+        if not 0.16 <= u <= 0.86:
             return False
-        top, bot = rib_edges(u)
-        return top <= v <= bot
+        k = (u - 0.16) / 0.70
+        wave = 0.010 * math.sin(11 * u - 5 * t)
+        top = 0.095 - 0.07 * math.sin(math.pi * k * 0.9) + wave
+        return top <= v <= top + 0.045 * (1 - 0.6 * k) + 0.012
 
-    fill(cv, view, (0.15, 0.10, 0.85, 0.30), rib_in,
-         lambda u, v, e: (":", "ribbon"))
-
-    # neon streamers
+    fill(cv, view, (0.15, -0.01, 0.87, 0.13), rib_in, lambda u, v, e: (":", "ribbon"))
     for spec in SWIRLS:
         stroke(cv, view, swirl_points(spec, t), spec[0], 0.009)
 
-    # smokestack
-    def stack_in(u, v):
-        return 0.158 <= u <= 0.198 and 0.238 <= v <= 0.30
+    # tender: a coal car behind the cab
+    fill(cv, view, (0.79, 0.22, 1.0, 0.44), rect(0.79, 0.23, 1.0, 0.435),
+         lambda u, v, e: (e, "bodydark") if e else
+         (("=", "gold") if abs(v - 0.33) < 0.6 / (s * ASPECT) else ("#", "body")))
+    fill(cv, view, (0.80, 0.19, 0.99, 0.24),
+         lambda u, v: 0.80 <= u <= 0.99 and 0.235 - 0.02 * abs(math.sin(u * 60)) <= v <= 0.235,
+         lambda u, v, e: ("^", "steel"))
+    fill(cv, view, (0.77, 0.38, 0.80, 0.41), rect(0.765, 0.385, 0.80, 0.405),
+         lambda u, v, e: ("-", "steel"))
 
-    fill(cv, view, (0.15, 0.23, 0.2, 0.3), stack_in,
-         lambda u, v, e: ((e if e in "()" else "=") if e else "|", "steel"))
+    # boiler
+    def boiler_in(u, v):
+        x, y = (u - 0.34) / 0.29, (v - 0.32) / 0.085
+        return u <= 0.62 and abs(x) ** 6 + y * y <= 1
 
-    # body: a long streamlined boiler
-    def body_in(u, v):
-        x, y = (u - 0.5) / 0.38, (v - 0.36) / 0.075
-        return abs(x) ** 5 + y * y <= 1
-
-    def body_tex(u, v, e):
+    def boiler_tex(u, v, e):
         if e:
             return e, "bodydark"
-        y = (v - 0.36) / 0.075
-        if abs((u - 0.2) * 10 - round((u - 0.2) * 10)) * 0.1 < 0.5 / s and u > 0.2:
-            return "|", "bodydark"
-        if y < -0.45:
+        y = (v - 0.32) / 0.085
+        if u > 0.12 and abs((u - 0.12) * 10 - round((u - 0.12) * 10)) * 0.1 < 0.5 / s:
+            return "|", "gold"
+        if y < -0.5:
             return "=", "bodylight"
-        if y > 0.5:
-            return "=", "bodydark"
-        if abs(y + 0.05) < 0.5 / (s * ASPECT * 0.075) + 0.12:
-            return ("o", "lamp") if (u * 16) % 1 < 0.5 else ("#", "body")
         return "#", "body"
 
-    fill(cv, view, (0.11, 0.28, 0.89, 0.44), body_in, body_tex)
+    fill(cv, view, (0.04, 0.23, 0.63, 0.41), boiler_in, boiler_tex)
 
-    # nose and headlight
-    def nose_in(u, v):
-        return ((u - 0.135) / 0.05) ** 2 + ((v - 0.36) / 0.082) ** 2 <= 1
+    # smokestack (flared at the top), steam and sand domes
+    def stack_in(u, v):
+        if not STACK_TOP[1] <= v <= 0.245:
+            return False
+        k = (v - STACK_TOP[1]) / (0.245 - STACK_TOP[1])  # 0 at the top
+        half = 0.05 - 0.022 * min(1, k * 2.2)  # wide funnel top, narrower base
+        return abs(u - STACK_TOP[0]) <= half
 
-    fill(cv, view, (0.08, 0.27, 0.19, 0.45), nose_in,
-         lambda u, v, e: (e or "8", "steel"))
-    r, c = view.cell(0.092, 0.335)
-    cv.put(int(r), int(c), "@", "lamp")
+    fill(cv, view, (0.10, 0.09, 0.22, 0.25), stack_in,
+         lambda u, v, e: (e, "steel") if e else (("=", "steel") if v < STACK_TOP[1] + 0.025 else ("|", "steel")))
+    for du, dr in ((0.31, 0.045), (0.45, 0.032)):
+        fill(cv, view, (du - dr, 0.18, du + dr, 0.25),
+             lambda u, v, du=du, dr=dr: v <= 0.245 and (u - du) ** 2 + (v - 0.245) ** 2 <= dr * dr,
+             solid("#", "gold"))
 
-    # wheels (behind the clouds), spinning
-    spin = "|/-\\"[frame % 4]
-    for wu in WHEELS:
-        def wheel_in(u, v, wu=wu):
-            return (u - wu) ** 2 + (v - 0.445) ** 2 <= 0.03 ** 2
+    # headlight on the front of the boiler
+    fill(cv, view, (0.05, 0.19, 0.11, 0.25), rect(0.06, 0.20, 0.105, 0.245),
+         lambda u, v, e: (e, "steel") if e else ("@", "lamp"))
 
-        fill(cv, view, (wu - 0.04, 0.4, wu + 0.04, 0.49), wheel_in,
-             lambda u, v, e: (e or " ", "wheel"))
-        r, c = view.cell(wu, 0.445)
-        cv.put(int(r), int(c), spin, "wheel")
+    # cab with a lit window and an overhanging roof
+    fill(cv, view, (0.58, 0.13, 0.78, 0.43), rect(0.59, 0.14, 0.77, 0.43),
+         solid("#", "red", "wheel"))
+    fill(cv, view, (0.62, 0.18, 0.73, 0.29), rect(0.63, 0.19, 0.72, 0.28),
+         lambda u, v, e: (e, "steel") if e else (" ", "lamp"))
+    fill(cv, view, (0.56, 0.11, 0.80, 0.15), rect(0.565, 0.115, 0.795, 0.145),
+         solid("=", "steel"))
 
-    # cowcatcher: a ribbed fan at the front
-    cx, cy = 0.075, 0.47
+    # running board along the bottom
+    fill(cv, view, (0.04, 0.40, 0.78, 0.43), rect(0.05, 0.405, 0.775, 0.425),
+         solid("=", "bodydark"))
 
+    # cowcatcher: a slanted, ribbed plow at the front
     def cow_in(u, v):
-        return v <= cy and ((u - cx) / 0.075) ** 2 + ((v - cy) / 0.085) ** 2 <= 1
+        if not 0.40 <= v <= RAIL_V - 0.005 or u > 0.11:
+            return False
+        return u >= 0.07 - (v - 0.40) / (RAIL_V - 0.40) * 0.07  # slanted front
 
     def cow_tex(u, v, e):
         if e:
             return e, "cow"
-        ang = math.atan2(cy - v, u - cx)
-        if (ang / math.pi * 9) % 1 < 0.4:
-            return ("/" if ang < math.pi * 0.4 else "\\" if ang > math.pi * 0.6 else "|"), "cow"
-        return " ", "cow"
+        return ("/" if int((u - v * 0.75) * s) % 2 == 0 else " "), "cow"
 
-    fill(cv, view, (0.0, 0.38, 0.15, 0.48), cow_in, cow_tex)
+    fill(cv, view, (-0.01, 0.39, 0.12, RAIL_V), cow_in, cow_tex)
 
-    # clouds of steam along the bottom, billowing
+    # steam cylinder low at the front
+    fill(cv, view, (0.10, 0.42, 0.18, 0.50), rect(0.11, 0.43, 0.175, 0.495),
+         solid("=", "steel"))
+
+    # wheels, then the rods that drive them
+    for wu, wr in SMALL_WHEELS:
+        draw_wheel(cv, view, wu, AXLE_V + DRIVER_R - wr, wr, -rolled / wr, 4)
+    for wu in DRIVERS:
+        draw_wheel(cv, view, wu, AXLE_V, DRIVER_R, phase, 8)
+    crank = DRIVER_R * 0.55
+    pins = [(wu + crank * math.cos(phase), AXLE_V + crank * math.sin(phase)) for wu in DRIVERS]
+    rod_w = 0.012
+    stroke(cv, view, [pins[0], pins[-1]], "lamp", rod_w)
+    cross = (0.175, 0.462)
+    stroke(cv, view, [cross, pins[1]], "steel", rod_w)
+    for pu, pv in pins:
+        r, c = view.cell(pu, pv)
+        cv.put(int(r), int(c), "o", "lamp")
+
+    # a little steam around the cylinder, billowing
     for i, (cu, cv_, cr) in enumerate(CLOUDS):
-        cu += 0.008 * math.sin(2.3 * t + i)
-        cr *= 1 + 0.12 * math.sin(3.1 * t + i * 1.7)
+        cu += 0.006 * math.sin(2.3 * t + i)
+        cr *= 1 + 0.15 * math.sin(3.1 * t + i * 1.7)
 
         def cloud_in(u, v, cu=cu, cv_=cv_, cr=cr):
             return (u - cu) ** 2 + (v - cv_) ** 2 <= cr * cr
 
-        def cloud_tex(u, v, e, cv_=cv_, cr=cr):
-            if e:
-                return e, "smoke"
-            return ("." if v > cv_ + cr * 0.45 else " "), "smokedim"
-
-        fill(cv, view, (cu - cr, cv_ - cr, cu + cr, cv_ + cr), cloud_in, cloud_tex)
+        fill(cv, view, (cu - cr, cv_ - cr, cu + cr, cv_ + cr), cloud_in,
+             lambda u, v, e: (e or " ", "smoke"))
 
 
 def draw_puffs(cv, puffs, now):
@@ -509,19 +570,21 @@ def run(scr):
         cv = Canvas(rows, cols)
         if now < APPROACH_SECS:
             view = approach_view(now / APPROACH_SECS)
+            rolled = 0.3 * now
         elif now < APPROACH_SECS + CROSS_SECS:
             t = now - APPROACH_SECS
             ox = ox_full + v0 * t - 0.5 * accel * t * t
             view = View(s_full, ox, oy_full)
+            rolled = 0.3 * APPROACH_SECS + (ox_full - ox) / s_full
             if frame % 3 == 0:  # leave a little steam behind
-                r, c = view.cell(1.05, 0.47)
-                puffs.append((now, c, r, s_full * 0.035))
+                r, c = view.cell(0.14, 0.50)
+                puffs.append((now, c, r, s_full * 0.03))
         else:
             view = None
 
         draw_puffs(cv, puffs, now)
         if view is not None:
-            draw_train(cv, view, now, frame)
+            draw_train(cv, view, now, frame, rolled)
         if now >= APPROACH_SECS:
             lit = int((now - APPROACH_SECS) * 90 * len(lines[0]) / len(SIGN[0]))
             draw_sign(cv, 1, lines, lit, now, frame)
