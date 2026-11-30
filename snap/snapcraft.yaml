@@ -1,25 +1,42 @@
-name: soultrain # check to see if it's available
-version: '1.0+git' # 
-summary: Take a ride on the SOUL TRAIN # 79 char long summary
+name: soultrain
+version: '2.0.0'
+summary: Take a ride on the SOUL TRAIN
 description: |
-  SOUL TRAIN!
-grade: stable # must be 'stable' to release into candidate/stable channels
-confinement: strict # use 'strict' once you have the right plugs
+  A groovy train comes in from far away, rolls across your terminal and off
+  the other side, with SOUL TRAIN lit up over it. Then it's gone and your
+  terminal is back the way it was. Press q to get off early.
+
+  A wonderfully useless application written in Python.
+license: MIT
+base: core24
+grade: stable
+confinement: strict
+
+platforms:
+  amd64:
+  arm64:
 
 apps:
   soultrain:
-    command: soultrain
-    plugs:
-      - home
-     
-parts: 
-  my-part:
-    source: https://github.com/kz6fittycent/soultrain
-    source-type: git
-    plugin: python3
-    
-    build-packages:
-      - python3
-      
-    stage-packages:
-      - python3
+    command: bin/soultrain
+    environment:
+      LC_ALL: C.UTF-8
+
+parts:
+  soultrain:
+    source: .
+    plugin: python
+    # Build-only tools; soultrain uses only the Python standard library.
+    prime:
+      - -bin/pip*
+      - -bin/wheel
+      - -lib/python*/site-packages/pip
+      - -lib/python*/site-packages/pip-*
+      - -lib/python*/site-packages/setuptools
+      - -lib/python*/site-packages/setuptools-*
+      - -lib/python*/site-packages/_distutils_hack
+      - -lib/python*/site-packages/distutils-precedence.pth
+      - -lib/python*/site-packages/wheel
+      - -lib/python*/site-packages/wheel-*
+      - -lib/python*/site-packages/packaging
+      - -lib/python*/site-packages/packaging-*
