@@ -108,11 +108,12 @@ def run(size):
     sw, sh = cols * cw, rows * ch
 
     # layout: the sign across the top, the train's near run along the bottom
-    sign_h = int(min(sh * 0.18, sw * 0.1))
+    sign_h = int(min(sh * 0.22, sw * 0.12))
     rail_y = sh - ch * 1.2
     z_near = 32.0
     smoke_top = S.TOP_Y + 0.30 * S.L * S.SWIRL_UP + 1.0  # meters above the rail
-    f = min(0.72 * sw * z_near / S.L, (rail_y - sign_h - ch * 1.5) * z_near / smoke_top)
+    # the sign sits on top of the train, a little behind the smoke
+    f = min(0.74 * sw * z_near / S.L, (rail_y - sign_h * 0.6 - ch) * z_near / smoke_top)
     cam_h = 6.0
     cam = S.Camera(f, sw / 2, rail_y - f * cam_h / z_near, cam_h)
     x_left = -(sw / 2) / f * z_near
@@ -121,10 +122,11 @@ def run(size):
     # nose position along the track over time: fast while far away, easing
     # into the curve, then a steady run across
     s_a, s_end = path.s_curve_end, path.length
-    v_c = (s_end - s_a) / CROSS_SECS
+    cross = CROSS_SECS + 1.2  # the cartoon lingers a little longer
+    v_c = (s_end - s_a) / cross
     b = (v_c * APPROACH_SECS - s_a) / APPROACH_SECS ** 2
     a = v_c - 2 * b * APPROACH_SECS
-    moving = APPROACH_SECS + CROSS_SECS
+    moving = APPROACH_SECS + cross
 
     def s_at(t):
         if t < APPROACH_SECS:
@@ -132,6 +134,7 @@ def run(size):
         return s_a + v_c * (t - APPROACH_SECS)
 
     keys = 48
+    SIGN_ON = APPROACH_SECS - 0.7  # as the train swings broadside
     key_t = [moving * i / (keys - 1) for i in range(keys)]
     frames = [None] * keys  # (image, left, top, anchor_x, anchor_y, depth)
 
@@ -151,6 +154,8 @@ def run(size):
         worker = threading.Thread(target=render_all, daemon=True)
         worker.start()
         sign = cartoon.sign_image(sign_h)
+        curl_top = cam.project((0.0, S.TOP_Y + 0.30 * S.L * S.SWIRL_UP, z_near))[1]
+        sign_y = max(0.0, curl_top - sign.height * 0.4)
         k.send_png(f"a=t,f=100,i={SIGN},q=2", sign)
         k.flush()
 
@@ -187,13 +192,13 @@ def run(size):
                 k.cmd(f"a=d,d=i,i={shown},q=2")
                 shown = None
 
-            if now >= APPROACH_SECS:
-                lit = min(1.0, (now - APPROACH_SECS) / 0.9)
+            if now >= SIGN_ON:
+                lit = min(1.0, (now - SIGN_ON) / 0.9)
                 if lit < 1 and (tick * 7) % 5 == 0:
                     k.cmd(f"a=d,d=i,i={SIGN},q=2")  # a flicker as it lights up
                 else:
-                    k.place(SIGN, (sw - sign.width) / 2, ch * 0.5, sign.width, sign.height,
-                            sign.width, sign.height, cols, rows, cw, ch, 1,
+                    k.place(SIGN, (sw - sign.width) / 2, sign_y, sign.width, sign.height,
+                            sign.width, sign.height, cols, rows, cw, ch, -1,
                             crop_w=max(1, int(sign.width * lit)))
             k.flush()
 
