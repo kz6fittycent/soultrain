@@ -10,6 +10,7 @@ size it needs to be, so it can grow smoothly from a speck to full size.
 
 import curses
 import math
+import os
 import sys
 import time
 
@@ -603,6 +604,19 @@ def main():
     if not sys.stdout.isatty():
         print("SOUL TRAIN!")
         return
+    if not os.environ.get("SOULTRAIN_ASCII"):
+        try:
+            from . import kitty
+            import PIL  # noqa: F401  (the cartoon needs Pillow)
+        except ImportError:
+            kitty = None
+        size = kitty.probe() if kitty else None
+        if size:
+            try:
+                kitty.run(size)
+            except KeyboardInterrupt:
+                pass
+            return
     try:
         curses.wrapper(run)
     except KeyboardInterrupt:
