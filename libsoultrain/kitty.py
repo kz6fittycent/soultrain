@@ -18,7 +18,7 @@ import tty
 
 from . import APPROACH_SECS, CROSS_SECS, FPS, HOLD_SECS
 
-TRACK, SIGN, FIRST_KEY = 1, 2, 100  # image ids
+SIGN, FIRST_KEY = 2, 100  # image ids
 
 
 def _read_until(fd, done, timeout):
@@ -107,7 +107,7 @@ def run(size):
     cols, rows, cw, ch = size
     sw, sh = cols * cw, rows * ch
 
-    # layout: the sign across the top, the near run of track along the bottom
+    # layout: the sign across the top, the train's near run along the bottom
     sign_h = int(min(sh * 0.18, sw * 0.1))
     rail_y = sh - ch * 1.2
     z_near = 32.0
@@ -150,12 +150,8 @@ def run(size):
         tty.setcbreak(fd)
         worker = threading.Thread(target=render_all, daemon=True)
         worker.start()
-        track = S.track_image(cam, path, int(sw), int(sh))
         sign = cartoon.sign_image(sign_h)
-        k.send_png(f"a=t,f=100,i={TRACK},q=2", track)
         k.send_png(f"a=t,f=100,i={SIGN},q=2", sign)
-        k.place(TRACK, 0, 0, track.width, track.height, track.width, track.height,
-                cols, rows, cw, ch, -1)
         k.flush()
 
         sent = 0

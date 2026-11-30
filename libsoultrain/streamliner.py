@@ -31,8 +31,7 @@ COL = {
     "stripe": (245, 195, 70), "stripe2": (255, 90, 170), "steel": (125, 128, 150),
     "steello": (78, 80, 98), "lamp": (255, 240, 160), "wheel": (60, 45, 70),
     "smoke": (250, 250, 255), "smokelo": (205, 210, 230), "ribbon": (165, 25, 45),
-    "ribbonhi": (215, 70, 85), "rail": (175, 180, 200), "tie": (120, 80, 60),
-    "magenta": (255, 60, 200), "yellow": (255, 225, 60), "pink": (255, 110, 170),
+    "ribbonhi": (215, 70, 85), "magenta": (255, 60, 200), "yellow": (255, 225, 60), "pink": (255, 110, 170),
     "orange": (255, 150, 40),
 }
 LIGHT = (-0.35, 0.85, -0.4)
@@ -472,36 +471,3 @@ def render(cam, pose, loop):
 
     out = img.resize((max(1, w // SS), max(1, h // SS)), Image.LANCZOS)
     return out, x0 / SS, y0 / SS
-
-
-def track_image(cam, path, width, height):
-    """The rails and ties in perspective, full screen."""
-    img = Image.new("RGBA", (width * SS, height * SS), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    gauge = 0.75
-    s, step = -L, 1.1
-    rails = ([], [])
-    while s < path.length + 30:
-        (x0, z0), (x1, z1) = path.at(s), path.at(s + 0.5)
-        dx, dz = x1 - x0, z1 - z0
-        m = math.hypot(dx, dz) or 1
-        nx, nz = -dz / m, dx / m
-        a = (x0 + nx * gauge, 0.0, z0 + nz * gauge)
-        b = (x0 - nx * gauge, 0.0, z0 - nz * gauge)
-        if z0 > 1.5:
-            pa, pb = cam.project(a), cam.project(b)
-            wt = max(1, int(0.22 * cam.f / z0 * SS))
-            ta = (a[0] + nx * 0.35, 0, a[2] + nz * 0.35)
-            tb = (b[0] - nx * 0.35, 0, b[2] - nz * 0.35)
-            qa, qb = cam.project(ta), cam.project(tb)
-            if cam.f * step / z0 > 3.5:  # skip ties that would pile up in the distance
-                d.line([(qa[0] * SS, qa[1] * SS), (qb[0] * SS, qb[1] * SS)],
-                       fill=COL["tie"] + (255,), width=wt)
-            rails[0].append((pa[0] * SS, pa[1] * SS, z0))
-            rails[1].append((pb[0] * SS, pb[1] * SS, z0))
-        s += step
-    for rail in rails:
-        for (xa, ya, za), (xb, yb, _) in zip(rail, rail[1:]):
-            d.line([(xa, ya), (xb, yb)], fill=COL["rail"] + (255,),
-                   width=max(1, int(0.1 * cam.f / za * SS)))
-    return img.resize((width, height), Image.LANCZOS)
